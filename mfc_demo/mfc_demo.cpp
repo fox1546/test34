@@ -3,19 +3,81 @@
 
 #include "framework.h"
 #include "mfc_demo.h"
+#include <vector>
+#include <ctime>
+#include <algorithm>
 
 #define MAX_LOADSTRING 100
+#define TANK_SIZE 40
+#define BULLET_SIZE 8
+#define TANK_SPEED 4
+#define BULLET_SPEED 8
 
-// 全局变量:
-HINSTANCE hInst;                                // 当前实例
-WCHAR szTitle[MAX_LOADSTRING];                  // 标题栏文本
-WCHAR szWindowClass[MAX_LOADSTRING];            // 主窗口类名
+enum Direction { UP, DOWN, LEFT, RIGHT };
 
-// 此代码模块中包含的函数的前向声明:
-ATOM                MyRegisterClass(HINSTANCE hInstance);
-BOOL                InitInstance(HINSTANCE, int);
-LRESULT CALLBACK    WndProc(HWND, UINT, WPARAM, LPARAM);
-INT_PTR CALLBACK    About(HWND, UINT, WPARAM, LPARAM);
+struct Tank {
+    int x, y;
+    Direction dir;
+    bool isPlayer;
+    bool alive;
+    int fireCooldown;
+    COLORREF color;
+};
+
+struct Bullet {
+    int x, y;
+    Direction dir;
+    bool isPlayerBullet;
+    bool active;
+};
+
+struct GameConfig {
+    int enemyCount;
+    int keyUp;
+    int keyDown;
+    int keyLeft;
+    int keyRight;
+    int keyFire;
+};
+
+struct GameStats {
+    int enemiesKilled;
+    int bulletsFired;
+    int playerHP;
+    int timeElapsed;
+};
+
+HINSTANCE hInst;
+WCHAR szTitle[MAX_LOADSTRING];
+WCHAR szWindowClass[MAX_LOADSTRING];
+
+HWND g_hWnd = nullptr;
+std::vector<Tank> g_tanks;
+std::vector<Bullet> g_bullets;
+GameConfig g_config = {3, 'W', 'S', 'A', 'D', VK_SPACE};
+GameStats g_stats = {0, 0, 3, 0};
+bool g_gameRunning = false;
+UINT_PTR g_timerId = 0;
+int g_windowWidth = 800;
+int g_windowHeight = 600;
+
+ATOM MyRegisterClass(HINSTANCE hInstance);
+BOOL InitInstance(HINSTANCE, int);
+LRESULT CALLBACK WndProc(HWND, UINT, WPARAM, LPARAM);
+INT_PTR CALLBACK About(HWND, UINT, WPARAM, LPARAM);
+INT_PTR CALLBACK ConfigDlgProc(HWND, UINT, WPARAM, LPARAM);
+
+void InitGame();
+void GameLoop();
+void MoveTank(Tank& tank, Direction dir);
+void FireBullet(Tank& tank);
+void MoveBullets();
+void CheckCollisions();
+void UpdateEnemies();
+void DrawGame(HDC hdc);
+void DrawTank(HDC hdc, const Tank& tank);
+void DrawBullet(HDC hdc, const Bullet& bullet);
+void DrawStats(HDC hdc);
 
 int APIENTRY wWinMain(_In_ HINSTANCE hInstance,
                      _In_opt_ HINSTANCE hPrevInstance,
@@ -25,15 +87,11 @@ int APIENTRY wWinMain(_In_ HINSTANCE hInstance,
     UNREFERENCED_PARAMETER(hPrevInstance);
     UNREFERENCED_PARAMETER(lpCmdLine);
 
-    // TODO: 在此处放置代码。
-
-    // 初始化全局字符串
     LoadStringW(hInstance, IDS_APP_TITLE, szTitle, MAX_LOADSTRING);
     LoadStringW(hInstance, IDC_MFCDEMO, szWindowClass, MAX_LOADSTRING);
     MyRegisterClass(hInstance);
 
-    // 执行应用程序初始化:
-    if (!InitInstance (hInstance, nCmdShow))
+    if (!InitInstance(hInstance, nCmdShow))
     {
         return FALSE;
     }
@@ -42,7 +100,6 @@ int APIENTRY wWinMain(_In_ HINSTANCE hInstance,
 
     MSG msg;
 
-    // 主消息循环:
     while (GetMessage(&msg, nullptr, 0, 0))
     {
         if (!TranslateAccelerator(msg.hwnd, hAccelTable, &msg))
@@ -55,13 +112,6 @@ int APIENTRY wWinMain(_In_ HINSTANCE hInstance,
     return (int) msg.wParam;
 }
 
-
-
-//
-//  函数: MyRegisterClass()
-//
-//  目标: 注册窗口类。
-//
 ATOM MyRegisterClass(HINSTANCE hInstance)
 {
     WNDCLASSEXW wcex;
@@ -75,7 +125,7 @@ ATOM MyRegisterClass(HINSTANCE hInstance)
     wcex.hInstance      = hInstance;
     wcex.hIcon          = LoadIcon(hInstance, MAKEINTRESOURCE(IDI_MFCDEMO));
     wcex.hCursor        = LoadCursor(nullptr, IDC_ARROW);
-    wcex.hbrBackground  = (HBRUSH)(COLOR_WINDOW+1);
+    wcex.hbrBackground  = (HBRUSH)GetStockObject(BLACK_BRUSH);
     wcex.lpszMenuName   = MAKEINTRESOURCEW(IDC_MFCDEMO);
     wcex.lpszClassName  = szWindowClass;
     wcex.hIconSm        = LoadIcon(wcex.hInstance, MAKEINTRESOURCE(IDI_SMALL));
@@ -83,58 +133,496 @@ ATOM MyRegisterClass(HINSTANCE hInstance)
     return RegisterClassExW(&wcex);
 }
 
-//
-//   函数: InitInstance(HINSTANCE, int)
-//
-//   目标: 保存实例句柄并创建主窗口
-//
-//   注释:
-//
-//        在此函数中，我们在全局变量中保存实例句柄并
-//        创建和显示主程序窗口。
-//
 BOOL InitInstance(HINSTANCE hInstance, int nCmdShow)
 {
-   hInst = hInstance; // 将实例句柄存储在全局变量中
+    hInst = hInstance;
 
-   HWND hWnd = CreateWindowW(szWindowClass, szTitle, WS_OVERLAPPEDWINDOW,
-      CW_USEDEFAULT, 0, CW_USEDEFAULT, 0, nullptr, nullptr, hInstance, nullptr);
+    g_windowWidth = 800;
+    g_windowHeight = 600;
 
-   if (!hWnd)
-   {
-      return FALSE;
-   }
+    HWND hWnd = CreateWindowW(szWindowClass, szTitle, WS_OVERLAPPEDWINDOW,
+        CW_USEDEFAULT, 0, g_windowWidth, g_windowHeight, nullptr, nullptr, hInstance, nullptr);
 
-   ShowWindow(hWnd, nCmdShow);
-   UpdateWindow(hWnd);
+    if (!hWnd)
+    {
+        return FALSE;
+    }
 
-   return TRUE;
+    g_hWnd = hWnd;
+    srand((unsigned int)time(nullptr));
+
+    ShowWindow(hWnd, nCmdShow);
+    UpdateWindow(hWnd);
+
+    return TRUE;
 }
 
-//
-//  函数: WndProc(HWND, UINT, WPARAM, LPARAM)
-//
-//  目标: 处理主窗口的消息。
-//
-//  WM_COMMAND  - 处理应用程序菜单
-//  WM_PAINT    - 绘制主窗口
-//  WM_DESTROY  - 发送退出消息并返回
-//
-//
+void InitGame()
+{
+    g_tanks.clear();
+    g_bullets.clear();
+    g_stats = {0, 0, 3, 0};
+    g_gameRunning = true;
+
+    Tank player;
+    player.x = g_windowWidth / 2 - TANK_SIZE / 2;
+    player.y = g_windowHeight - TANK_SIZE - 50;
+    player.dir = UP;
+    player.isPlayer = true;
+    player.alive = true;
+    player.fireCooldown = 0;
+    player.color = RGB(0, 100, 255);
+    g_tanks.push_back(player);
+
+    for (int i = 0; i < g_config.enemyCount; i++)
+    {
+        Tank enemy;
+        enemy.x = (rand() % (g_windowWidth - TANK_SIZE - 20)) + 10;
+        enemy.y = (rand() % 200) + 50;
+        enemy.dir = (Direction)(rand() % 4);
+        enemy.isPlayer = false;
+        enemy.alive = true;
+        enemy.fireCooldown = 0;
+        enemy.color = RGB(255, 50, 50);
+        g_tanks.push_back(enemy);
+    }
+
+    if (g_timerId == 0)
+    {
+        g_timerId = SetTimer(g_hWnd, 1, 30, nullptr);
+    }
+}
+
+void GameLoop()
+{
+    if (!g_gameRunning)
+        return;
+
+    UpdateEnemies();
+    MoveBullets();
+    CheckCollisions();
+
+    for (auto& tank : g_tanks)
+    {
+        if (tank.fireCooldown > 0)
+            tank.fireCooldown--;
+    }
+
+    static int frameCount = 0;
+    frameCount++;
+    if (frameCount >= 33)
+    {
+        g_stats.timeElapsed++;
+        frameCount = 0;
+    }
+
+    InvalidateRect(g_hWnd, nullptr, FALSE);
+}
+
+void MoveTank(Tank& tank, Direction dir)
+{
+    if (!tank.alive)
+        return;
+
+    tank.dir = dir;
+    int newX = tank.x;
+    int newY = tank.y;
+
+    switch (dir)
+    {
+    case UP:    newY -= TANK_SPEED; break;
+    case DOWN:  newY += TANK_SPEED; break;
+    case LEFT:  newX -= TANK_SPEED; break;
+    case RIGHT: newX += TANK_SPEED; break;
+    }
+
+    if (newX >= 0 && newX + TANK_SIZE <= g_windowWidth - 20 &&
+        newY >= 0 && newY + TANK_SIZE <= g_windowHeight - 40)
+    {
+        bool canMove = true;
+        for (const auto& other : g_tanks)
+        {
+            if (&other == &tank || !other.alive)
+                continue;
+            if (newX < other.x + TANK_SIZE && newX + TANK_SIZE > other.x &&
+                newY < other.y + TANK_SIZE && newY + TANK_SIZE > other.y)
+            {
+                canMove = false;
+                break;
+            }
+        }
+        if (canMove)
+        {
+            tank.x = newX;
+            tank.y = newY;
+        }
+    }
+}
+
+void FireBullet(Tank& tank)
+{
+    if (!tank.alive || tank.fireCooldown > 0)
+        return;
+
+    Bullet bullet;
+    bullet.active = true;
+    bullet.isPlayerBullet = tank.isPlayer;
+    bullet.dir = tank.dir;
+
+    switch (tank.dir)
+    {
+    case UP:
+        bullet.x = tank.x + TANK_SIZE / 2 - BULLET_SIZE / 2;
+        bullet.y = tank.y - BULLET_SIZE;
+        break;
+    case DOWN:
+        bullet.x = tank.x + TANK_SIZE / 2 - BULLET_SIZE / 2;
+        bullet.y = tank.y + TANK_SIZE;
+        break;
+    case LEFT:
+        bullet.x = tank.x - BULLET_SIZE;
+        bullet.y = tank.y + TANK_SIZE / 2 - BULLET_SIZE / 2;
+        break;
+    case RIGHT:
+        bullet.x = tank.x + TANK_SIZE;
+        bullet.y = tank.y + TANK_SIZE / 2 - BULLET_SIZE / 2;
+        break;
+    }
+
+    g_bullets.push_back(bullet);
+    tank.fireCooldown = 15;
+
+    if (tank.isPlayer)
+    {
+        g_stats.bulletsFired++;
+    }
+}
+
+void MoveBullets()
+{
+    for (auto& bullet : g_bullets)
+    {
+        if (!bullet.active)
+            continue;
+
+        switch (bullet.dir)
+        {
+        case UP:    bullet.y -= BULLET_SPEED; break;
+        case DOWN:  bullet.y += BULLET_SPEED; break;
+        case LEFT:  bullet.x -= BULLET_SPEED; break;
+        case RIGHT: bullet.x += BULLET_SPEED; break;
+        }
+
+        if (bullet.x < 0 || bullet.x > g_windowWidth ||
+            bullet.y < 0 || bullet.y > g_windowHeight)
+        {
+            bullet.active = false;
+        }
+    }
+
+    g_bullets.erase(
+        std::remove_if(g_bullets.begin(), g_bullets.end(),
+            [](const Bullet& b) { return !b.active; }),
+        g_bullets.end());
+}
+
+void CheckCollisions()
+{
+    for (auto& bullet : g_bullets)
+    {
+        if (!bullet.active)
+            continue;
+
+        for (auto& tank : g_tanks)
+        {
+            if (!tank.alive)
+                continue;
+            if (bullet.isPlayerBullet == tank.isPlayer)
+                continue;
+
+            if (bullet.x < tank.x + TANK_SIZE && bullet.x + BULLET_SIZE > tank.x &&
+                bullet.y < tank.y + TANK_SIZE && bullet.y + BULLET_SIZE > tank.y)
+            {
+                bullet.active = false;
+                tank.alive = false;
+
+                if (bullet.isPlayerBullet)
+                {
+                    g_stats.enemiesKilled++;
+                }
+                else
+                {
+                    g_stats.playerHP--;
+                    if (g_stats.playerHP <= 0)
+                    {
+                        g_gameRunning = false;
+                        KillTimer(g_hWnd, g_timerId);
+                        g_timerId = 0;
+                        MessageBox(g_hWnd, L"游戏结束！按\"目录->配置\"重新开始游戏", L"坦克大战", MB_OK);
+                    }
+                }
+                break;
+            }
+        }
+    }
+
+    int aliveEnemies = 0;
+    for (const auto& tank : g_tanks)
+    {
+        if (!tank.isPlayer && tank.alive)
+            aliveEnemies++;
+    }
+
+    if (aliveEnemies == 0 && g_gameRunning)
+    {
+        g_gameRunning = false;
+        KillTimer(g_hWnd, g_timerId);
+        g_timerId = 0;
+        MessageBox(g_hWnd, L"恭喜胜利！按\"目录->配置\"重新开始游戏", L"坦克大战", MB_OK);
+    }
+}
+
+void UpdateEnemies()
+{
+    static int moveCounter = 0;
+    moveCounter++;
+
+    for (size_t i = 1; i < g_tanks.size(); i++)
+    {
+        auto& enemy = g_tanks[i];
+        if (!enemy.alive)
+            continue;
+
+        if (moveCounter % 10 == 0)
+        {
+            if (rand() % 3 == 0)
+            {
+                enemy.dir = (Direction)(rand() % 4);
+            }
+        }
+
+        MoveTank(enemy, enemy.dir);
+
+        if (enemy.fireCooldown == 0 && rand() % 30 == 0)
+        {
+            FireBullet(enemy);
+        }
+    }
+}
+
+void DrawGame(HDC hdc)
+{
+    RECT rect;
+    GetClientRect(g_hWnd, &rect);
+    g_windowWidth = rect.right;
+    g_windowHeight = rect.bottom;
+
+    HBRUSH hBgBrush = CreateSolidBrush(RGB(30, 30, 40));
+    FillRect(hdc, &rect, hBgBrush);
+    DeleteObject(hBgBrush);
+
+    for (const auto& tank : g_tanks)
+    {
+        if (tank.alive)
+        {
+            DrawTank(hdc, tank);
+        }
+    }
+
+    for (const auto& bullet : g_bullets)
+    {
+        if (bullet.active)
+        {
+            DrawBullet(hdc, bullet);
+        }
+    }
+
+    DrawStats(hdc);
+}
+
+void DrawTank(HDC hdc, const Tank& tank)
+{
+    HBRUSH hBrush = CreateSolidBrush(tank.color);
+    HPEN hPen = CreatePen(PS_SOLID, 2, RGB(255, 255, 255));
+    HBRUSH hOldBrush = (HBRUSH)SelectObject(hdc, hBrush);
+    HPEN hOldPen = (HPEN)SelectObject(hdc, hPen);
+
+    int cx = tank.x + TANK_SIZE / 2;
+    int cy = tank.y + TANK_SIZE / 2;
+
+    Rectangle(hdc, tank.x + 5, tank.y + 5, tank.x + TANK_SIZE - 5, tank.y + TANK_SIZE - 5);
+
+    int trackWidth = 8;
+    Rectangle(hdc, tank.x, tank.y + 3, tank.x + trackWidth, tank.y + TANK_SIZE - 3);
+    Rectangle(hdc, tank.x + TANK_SIZE - trackWidth, tank.y + 3, tank.x + TANK_SIZE, tank.y + TANK_SIZE - 3);
+
+    int gunLength = 20;
+    int gunWidth = 6;
+    switch (tank.dir)
+    {
+    case UP:
+        Rectangle(hdc, cx - gunWidth / 2, tank.y - gunLength, cx + gunWidth / 2, tank.y + 5);
+        break;
+    case DOWN:
+        Rectangle(hdc, cx - gunWidth / 2, tank.y + TANK_SIZE - 5, cx + gunWidth / 2, tank.y + TANK_SIZE + gunLength);
+        break;
+    case LEFT:
+        Rectangle(hdc, tank.x - gunLength, cy - gunWidth / 2, tank.x + 5, cy + gunWidth / 2);
+        break;
+    case RIGHT:
+        Rectangle(hdc, tank.x + TANK_SIZE - 5, cy - gunWidth / 2, tank.x + TANK_SIZE + gunLength, cy + gunWidth / 2);
+        break;
+    }
+
+    HBRUSH hTurretBrush = CreateSolidBrush(tank.isPlayer ? RGB(0, 150, 255) : RGB(255, 100, 100));
+    HBRUSH hOldTurret = (HBRUSH)SelectObject(hdc, hTurretBrush);
+    Ellipse(hdc, cx - 10, cy - 10, cx + 10, cy + 10);
+    SelectObject(hdc, hOldTurret);
+    DeleteObject(hTurretBrush);
+
+    SelectObject(hdc, hOldBrush);
+    SelectObject(hdc, hOldPen);
+    DeleteObject(hBrush);
+    DeleteObject(hPen);
+}
+
+void DrawBullet(HDC hdc, const Bullet& bullet)
+{
+    COLORREF color = bullet.isPlayerBullet ? RGB(255, 255, 0) : RGB(255, 150, 0);
+    HBRUSH hBrush = CreateSolidBrush(color);
+    HPEN hPen = CreatePen(PS_SOLID, 1, RGB(255, 255, 255));
+    HBRUSH hOldBrush = (HBRUSH)SelectObject(hdc, hBrush);
+    HPEN hOldPen = (HPEN)SelectObject(hdc, hPen);
+
+    Ellipse(hdc, bullet.x, bullet.y, bullet.x + BULLET_SIZE, bullet.y + BULLET_SIZE);
+
+    SelectObject(hdc, hOldBrush);
+    SelectObject(hdc, hOldPen);
+    DeleteObject(hBrush);
+    DeleteObject(hPen);
+}
+
+void DrawStats(HDC hdc)
+{
+    WCHAR buffer[256];
+    int y = 10;
+    int x = 10;
+
+    SetBkMode(hdc, TRANSPARENT);
+    SetTextColor(hdc, RGB(255, 255, 255));
+
+    HFONT hFont = CreateFont(16, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
+        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+        DEFAULT_QUALITY, DEFAULT_PITCH | FF_SWISS, L"宋体");
+    HFONT hOldFont = (HFONT)SelectObject(hdc, hFont);
+
+    swprintf_s(buffer, L"玩家生命: %d", g_stats.playerHP);
+    TextOut(hdc, x, y, buffer, (int)wcslen(buffer));
+    y += 25;
+
+    swprintf_s(buffer, L"消灭敌人: %d", g_stats.enemiesKilled);
+    TextOut(hdc, x, y, buffer, (int)wcslen(buffer));
+    y += 25;
+
+    swprintf_s(buffer, L"发射子弹: %d", g_stats.bulletsFired);
+    TextOut(hdc, x, y, buffer, (int)wcslen(buffer));
+    y += 25;
+
+    swprintf_s(buffer, L"游戏时间: %d秒", g_stats.timeElapsed);
+    TextOut(hdc, x, y, buffer, (int)wcslen(buffer));
+    y += 25;
+
+    int aliveEnemies = 0;
+    for (const auto& tank : g_tanks)
+    {
+        if (!tank.isPlayer && tank.alive)
+            aliveEnemies++;
+    }
+    swprintf_s(buffer, L"剩余敌人: %d", aliveEnemies);
+    TextOut(hdc, x, y, buffer, (int)wcslen(buffer));
+
+    x = g_windowWidth - 200;
+    y = 10;
+    SetTextColor(hdc, RGB(150, 200, 255));
+    TextOut(hdc, x, y, L"操作说明:", 5);
+    y += 25;
+    SetTextColor(hdc, RGB(200, 200, 200));
+
+    WCHAR keyNames[5][32];
+    if (g_config.keyUp >= 'A' && g_config.keyUp <= 'Z')
+        swprintf_s(keyNames[0], L"%c", (WCHAR)g_config.keyUp);
+    else if (g_config.keyUp == VK_UP) swprintf_s(keyNames[0], L"↑");
+    else swprintf_s(keyNames[0], L"0x%X", g_config.keyUp);
+
+    if (g_config.keyDown >= 'A' && g_config.keyDown <= 'Z')
+        swprintf_s(keyNames[1], L"%c", (WCHAR)g_config.keyDown);
+    else if (g_config.keyDown == VK_DOWN) swprintf_s(keyNames[1], L"↓");
+    else swprintf_s(keyNames[1], L"0x%X", g_config.keyDown);
+
+    if (g_config.keyLeft >= 'A' && g_config.keyLeft <= 'Z')
+        swprintf_s(keyNames[2], L"%c", (WCHAR)g_config.keyLeft);
+    else if (g_config.keyLeft == VK_LEFT) swprintf_s(keyNames[2], L"←");
+    else swprintf_s(keyNames[2], L"0x%X", g_config.keyLeft);
+
+    if (g_config.keyRight >= 'A' && g_config.keyRight <= 'Z')
+        swprintf_s(keyNames[3], L"%c", (WCHAR)g_config.keyRight);
+    else if (g_config.keyRight == VK_RIGHT) swprintf_s(keyNames[3], L"→");
+    else swprintf_s(keyNames[3], L"0x%X", g_config.keyRight);
+
+    if (g_config.keyFire == VK_SPACE)
+        swprintf_s(keyNames[4], L"空格");
+    else if (g_config.keyFire >= 'A' && g_config.keyFire <= 'Z')
+        swprintf_s(keyNames[4], L"%c", (WCHAR)g_config.keyFire);
+    else swprintf_s(keyNames[4], L"0x%X", g_config.keyFire);
+
+    swprintf_s(buffer, L"上移: %s", keyNames[0]);
+    TextOut(hdc, x, y, buffer, (int)wcslen(buffer));
+    y += 20;
+
+    swprintf_s(buffer, L"下移: %s", keyNames[1]);
+    TextOut(hdc, x, y, buffer, (int)wcslen(buffer));
+    y += 20;
+
+    swprintf_s(buffer, L"左移: %s", keyNames[2]);
+    TextOut(hdc, x, y, buffer, (int)wcslen(buffer));
+    y += 20;
+
+    swprintf_s(buffer, L"右移: %s", keyNames[3]);
+    TextOut(hdc, x, y, buffer, (int)wcslen(buffer));
+    y += 20;
+
+    swprintf_s(buffer, L"发射: %s", keyNames[4]);
+    TextOut(hdc, x, y, buffer, (int)wcslen(buffer));
+
+    SelectObject(hdc, hOldFont);
+    DeleteObject(hFont);
+}
+
 LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
 {
     switch (message)
     {
+    case WM_CREATE:
+        InitGame();
+        break;
+
     case WM_COMMAND:
         {
             int wmId = LOWORD(wParam);
-            // 分析菜单选择:
             switch (wmId)
             {
+            case IDM_CONFIG:
+                DialogBox(hInst, MAKEINTRESOURCE(IDD_CONFIG), hWnd, ConfigDlgProc);
+                break;
             case IDM_ABOUT:
                 DialogBox(hInst, MAKEINTRESOURCE(IDD_ABOUTBOX), hWnd, About);
                 break;
             case IDM_EXIT:
+                if (g_timerId != 0)
+                {
+                    KillTimer(hWnd, g_timerId);
+                    g_timerId = 0;
+                }
                 DestroyWindow(hWnd);
                 break;
             default:
@@ -142,24 +630,74 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
             }
         }
         break;
+
+    case WM_KEYDOWN:
+        {
+            if (!g_gameRunning)
+                break;
+
+            Tank* pPlayer = nullptr;
+            for (auto& tank : g_tanks)
+            {
+                if (tank.isPlayer)
+                {
+                    pPlayer = &tank;
+                    break;
+                }
+            }
+
+            if (pPlayer)
+            {
+                if (wParam == g_config.keyUp)
+                    MoveTank(*pPlayer, UP);
+                else if (wParam == g_config.keyDown)
+                    MoveTank(*pPlayer, DOWN);
+                else if (wParam == g_config.keyLeft)
+                    MoveTank(*pPlayer, LEFT);
+                else if (wParam == g_config.keyRight)
+                    MoveTank(*pPlayer, RIGHT);
+                else if (wParam == g_config.keyFire)
+                    FireBullet(*pPlayer);
+            }
+        }
+        break;
+
+    case WM_TIMER:
+        if (wParam == 1)
+        {
+            GameLoop();
+        }
+        break;
+
     case WM_PAINT:
         {
             PAINTSTRUCT ps;
             HDC hdc = BeginPaint(hWnd, &ps);
-            // TODO: 在此处添加使用 hdc 的任何绘图代码...
+            DrawGame(hdc);
             EndPaint(hWnd, &ps);
         }
         break;
+
+    case WM_SIZE:
+        g_windowWidth = LOWORD(lParam);
+        g_windowHeight = HIWORD(lParam);
+        break;
+
     case WM_DESTROY:
+        if (g_timerId != 0)
+        {
+            KillTimer(hWnd, g_timerId);
+            g_timerId = 0;
+        }
         PostQuitMessage(0);
         break;
+
     default:
         return DefWindowProc(hWnd, message, wParam, lParam);
     }
     return 0;
 }
 
-// “关于”框的消息处理程序。
 INT_PTR CALLBACK About(HWND hDlg, UINT message, WPARAM wParam, LPARAM lParam)
 {
     UNREFERENCED_PARAMETER(lParam);
@@ -173,6 +711,115 @@ INT_PTR CALLBACK About(HWND hDlg, UINT message, WPARAM wParam, LPARAM lParam)
         {
             EndDialog(hDlg, LOWORD(wParam));
             return (INT_PTR)TRUE;
+        }
+        break;
+    }
+    return (INT_PTR)FALSE;
+}
+
+static int g_settingKey = 0;
+static HWND g_hKeyEdit = nullptr;
+
+INT_PTR CALLBACK ConfigDlgProc(HWND hDlg, UINT message, WPARAM wParam, LPARAM lParam)
+{
+    UNREFERENCED_PARAMETER(lParam);
+    switch (message)
+    {
+    case WM_INITDIALOG:
+        {
+            WCHAR buffer[32];
+            swprintf_s(buffer, L"%d", g_config.enemyCount);
+            SetDlgItemText(hDlg, IDC_ENEMY_COUNT, buffer);
+
+            auto SetKeyText = [&](int id, int key) {
+                if (key >= 'A' && key <= 'Z')
+                    swprintf_s(buffer, L"%c", (WCHAR)key);
+                else if (key == VK_UP) swprintf_s(buffer, L"↑");
+                else if (key == VK_DOWN) swprintf_s(buffer, L"↓");
+                else if (key == VK_LEFT) swprintf_s(buffer, L"←");
+                else if (key == VK_RIGHT) swprintf_s(buffer, L"→");
+                else if (key == VK_SPACE) swprintf_s(buffer, L"空格");
+                else swprintf_s(buffer, L"0x%X", key);
+                SetDlgItemText(hDlg, id, buffer);
+            };
+
+            SetKeyText(IDC_KEY_UP, g_config.keyUp);
+            SetKeyText(IDC_KEY_DOWN, g_config.keyDown);
+            SetKeyText(IDC_KEY_LEFT, g_config.keyLeft);
+            SetKeyText(IDC_KEY_RIGHT, g_config.keyRight);
+            SetKeyText(IDC_KEY_FIRE, g_config.keyFire);
+        }
+        return (INT_PTR)TRUE;
+
+    case WM_COMMAND:
+        {
+            int wmId = LOWORD(wParam);
+            int code = HIWORD(wParam);
+
+            if (code == EN_SETFOCUS)
+            {
+                switch (wmId)
+                {
+                case IDC_KEY_UP:    g_settingKey = 1; g_hKeyEdit = (HWND)lParam; break;
+                case IDC_KEY_DOWN:  g_settingKey = 2; g_hKeyEdit = (HWND)lParam; break;
+                case IDC_KEY_LEFT:  g_settingKey = 3; g_hKeyEdit = (HWND)lParam; break;
+                case IDC_KEY_RIGHT: g_settingKey = 4; g_hKeyEdit = (HWND)lParam; break;
+                case IDC_KEY_FIRE:  g_settingKey = 5; g_hKeyEdit = (HWND)lParam; break;
+                default: g_settingKey = 0; g_hKeyEdit = nullptr; break;
+                }
+            }
+
+            switch (wmId)
+            {
+            case IDOK:
+                {
+                    WCHAR buffer[32];
+                    GetDlgItemText(hDlg, IDC_ENEMY_COUNT, buffer, 32);
+                    int count = _wtoi(buffer);
+                    if (count < 1) count = 1;
+                    if (count > 10) count = 10;
+                    g_config.enemyCount = count;
+
+                    EndDialog(hDlg, IDOK);
+                    InitGame();
+                }
+                return (INT_PTR)TRUE;
+
+            case IDCANCEL:
+                EndDialog(hDlg, IDCANCEL);
+                return (INT_PTR)TRUE;
+            }
+        }
+        break;
+
+    case WM_KEYDOWN:
+        if (g_settingKey > 0 && g_hKeyEdit != nullptr)
+        {
+            int key = (int)wParam;
+            if (key != VK_CONTROL && key != VK_SHIFT && key != VK_MENU)
+            {
+                WCHAR buffer[32];
+                if (key >= 'A' && key <= 'Z')
+                    swprintf_s(buffer, L"%c", (WCHAR)key);
+                else if (key == VK_UP) swprintf_s(buffer, L"↑");
+                else if (key == VK_DOWN) swprintf_s(buffer, L"↓");
+                else if (key == VK_LEFT) swprintf_s(buffer, L"←");
+                else if (key == VK_RIGHT) swprintf_s(buffer, L"→");
+                else if (key == VK_SPACE) swprintf_s(buffer, L"空格");
+                else swprintf_s(buffer, L"0x%X", key);
+
+                SetWindowText(g_hKeyEdit, buffer);
+
+                switch (g_settingKey)
+                {
+                case 1: g_config.keyUp = key; break;
+                case 2: g_config.keyDown = key; break;
+                case 3: g_config.keyLeft = key; break;
+                case 4: g_config.keyRight = key; break;
+                case 5: g_config.keyFire = key; break;
+                }
+                return (INT_PTR)TRUE;
+            }
         }
         break;
     }
