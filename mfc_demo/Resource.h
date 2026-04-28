@@ -11,6 +11,8 @@
 #define IDM_ABOUT				105
 #define IDM_EXIT				106
 #define IDM_CONFIG				107
+#define IDM_START				115
+#define IDM_PAUSE				116
 #define IDI_MFCDEMO			108
 #define IDI_SMALL				109
 #define IDC_MFCDEMO			110

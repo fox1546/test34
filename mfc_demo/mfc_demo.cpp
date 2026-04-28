@@ -57,6 +57,8 @@ std::vector<Bullet> g_bullets;
 GameConfig g_config = {3, 'W', 'S', 'A', 'D', VK_SPACE};
 GameStats g_stats = {0, 0, 3, 0};
 bool g_gameRunning = false;
+bool g_gamePaused = true;
+bool g_gameInitialized = false;
 UINT_PTR g_timerId = 0;
 int g_windowWidth = 800;
 int g_windowHeight = 600;
@@ -68,6 +70,9 @@ INT_PTR CALLBACK About(HWND, UINT, WPARAM, LPARAM);
 INT_PTR CALLBACK ConfigDlgProc(HWND, UINT, WPARAM, LPARAM);
 
 void InitGame();
+void StartGame();
+void PauseGame();
+void ResumeGame();
 void GameLoop();
 void MoveTank(Tank& tank, Direction dir);
 void FireBullet(Tank& tank);
@@ -78,6 +83,7 @@ void DrawGame(HDC hdc);
 void DrawTank(HDC hdc, const Tank& tank);
 void DrawBullet(HDC hdc, const Bullet& bullet);
 void DrawStats(HDC hdc);
+void DrawGameStatus(HDC hdc);
 
 int APIENTRY wWinMain(_In_ HINSTANCE hInstance,
                      _In_opt_ HINSTANCE hPrevInstance,
@@ -162,7 +168,9 @@ void InitGame()
     g_tanks.clear();
     g_bullets.clear();
     g_stats = {0, 0, 3, 0};
-    g_gameRunning = true;
+    g_gameRunning = false;
+    g_gamePaused = true;
+    g_gameInitialized = true;
 
     Tank player;
     player.x = g_windowWidth / 2 - TANK_SIZE / 2;
@@ -193,10 +201,32 @@ void InitGame()
     }
 }
 
+void StartGame()
+{
+    if (!g_gameInitialized)
+        InitGame();
+    
+    g_gameRunning = true;
+    g_gamePaused = false;
+}
+
+void PauseGame()
+{
+    g_gamePaused = true;
+}
+
+void ResumeGame()
+{
+    g_gamePaused = false;
+}
+
 void GameLoop()
 {
-    if (!g_gameRunning)
+    if (!g_gameRunning || g_gamePaused)
+    {
+        InvalidateRect(g_hWnd, nullptr, FALSE);
         return;
+    }
 
     UpdateEnemies();
     MoveBullets();
@@ -438,6 +468,7 @@ void DrawGame(HDC hdc)
     }
 
     DrawStats(hdc);
+    DrawGameStatus(hdc);
 }
 
 void DrawTank(HDC hdc, const Tank& tank)
@@ -598,6 +629,66 @@ void DrawStats(HDC hdc)
     DeleteObject(hFont);
 }
 
+void DrawGameStatus(HDC hdc)
+{
+    WCHAR buffer[256];
+    int cx = g_windowWidth / 2;
+    int cy = g_windowHeight / 2;
+
+    SetBkMode(hdc, TRANSPARENT);
+
+    HFONT hFont = CreateFont(36, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
+        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+        DEFAULT_QUALITY, DEFAULT_PITCH | FF_SWISS, L"宋体");
+    HFONT hOldFont = (HFONT)SelectObject(hdc, hFont);
+
+    SIZE textSize;
+
+    if (!g_gameRunning)
+    {
+        SetTextColor(hdc, RGB(100, 255, 100));
+        wcscpy_s(buffer, L"坦克大战");
+        GetTextExtentPoint32(hdc, buffer, (int)wcslen(buffer), &textSize);
+        TextOut(hdc, cx - textSize.cx / 2, cy - 60, buffer, (int)wcslen(buffer));
+
+        HFONT hFont2 = CreateFont(24, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+            DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+            DEFAULT_QUALITY, DEFAULT_PITCH | FF_SWISS, L"宋体");
+        HFONT hOldFont2 = (HFONT)SelectObject(hdc, hFont2);
+        
+        SetTextColor(hdc, RGB(200, 200, 255));
+        wcscpy_s(buffer, L"请点击 菜单->目录->开始游戏");
+        GetTextExtentPoint32(hdc, buffer, (int)wcslen(buffer), &textSize);
+        TextOut(hdc, cx - textSize.cx / 2, cy + 20, buffer, (int)wcslen(buffer));
+
+        SelectObject(hdc, hOldFont2);
+        DeleteObject(hFont2);
+    }
+    else if (g_gamePaused)
+    {
+        SetTextColor(hdc, RGB(255, 255, 100));
+        wcscpy_s(buffer, L"游戏暂停");
+        GetTextExtentPoint32(hdc, buffer, (int)wcslen(buffer), &textSize);
+        TextOut(hdc, cx - textSize.cx / 2, cy - 20, buffer, (int)wcslen(buffer));
+
+        HFONT hFont2 = CreateFont(20, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+            DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+            DEFAULT_QUALITY, DEFAULT_PITCH | FF_SWISS, L"宋体");
+        HFONT hOldFont2 = (HFONT)SelectObject(hdc, hFont2);
+        
+        SetTextColor(hdc, RGB(200, 200, 255));
+        wcscpy_s(buffer, L"点击 菜单->目录->暂停/继续 继续游戏");
+        GetTextExtentPoint32(hdc, buffer, (int)wcslen(buffer), &textSize);
+        TextOut(hdc, cx - textSize.cx / 2, cy + 30, buffer, (int)wcslen(buffer));
+
+        SelectObject(hdc, hOldFont2);
+        DeleteObject(hFont2);
+    }
+
+    SelectObject(hdc, hOldFont);
+    DeleteObject(hFont);
+}
+
 LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
 {
     switch (message)
@@ -611,6 +702,18 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
             int wmId = LOWORD(wParam);
             switch (wmId)
             {
+            case IDM_START:
+                StartGame();
+                break;
+            case IDM_PAUSE:
+                if (g_gameRunning)
+                {
+                    if (g_gamePaused)
+                        ResumeGame();
+                    else
+                        PauseGame();
+                }
+                break;
             case IDM_CONFIG:
                 DialogBox(hInst, MAKEINTRESOURCE(IDD_CONFIG), hWnd, ConfigDlgProc);
                 break;
