@@ -7,12 +7,20 @@
 #define IDR_MAINFRAME			128
 #define IDD_MFCDEMO_DIALOG	102
 #define IDD_ABOUTBOX			103
-#define IDM_ABOUT				104
-#define IDM_EXIT				105
-#define IDI_MFCDEMO			107
-#define IDI_SMALL				108
-#define IDC_MFCDEMO			109
+#define IDD_CONFIG				104
+#define IDM_ABOUT				105
+#define IDM_EXIT				106
+#define IDM_CONFIG				107
+#define IDI_MFCDEMO			108
+#define IDI_SMALL				109
+#define IDC_MFCDEMO			110
 #define IDC_MYICON				2
+#define IDC_ENEMY_COUNT			1000
+#define IDC_KEY_UP				1001
+#define IDC_KEY_DOWN			1002
+#define IDC_KEY_LEFT			1003
+#define IDC_KEY_RIGHT			1004
+#define IDC_KEY_FIRE			1005
 #ifndef IDC_STATIC
 #define IDC_STATIC				-1
 #endif
@@ -24,7 +32,7 @@
 #define _APS_NO_MFC					130
 #define _APS_NEXT_RESOURCE_VALUE	129
 #define _APS_NEXT_COMMAND_VALUE		32771
-#define _APS_NEXT_CONTROL_VALUE		1000
-#define _APS_NEXT_SYMED_VALUE		110
+#define _APS_NEXT_CONTROL_VALUE		1010
+#define _APS_NEXT_SYMED_VALUE		111
 #endif
 #endif
