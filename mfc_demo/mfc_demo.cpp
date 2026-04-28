@@ -5,6 +5,7 @@
 #include "mfc_demo.h"
 #include <vector>
 #include <ctime>
+#include <algorithm>
 
 #define MAX_LOADSTRING 100
 #define TANK_SIZE 40
